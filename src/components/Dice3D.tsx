@@ -2,13 +2,12 @@ import { RefObject, useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { DieThrow } from './Stage';
+import type { DieThrow } from '../Utils/type';
 
 interface Props { mouth: RefObject<HTMLElement>; throws: DieThrow[] | null; onImpact: (k: number) => void; onPuff: (x: number, y: number) => void }
 
 const FULL_SIZE = 50, SMALL_SIZE = 46; // px (desktop / phone)
 const ARCS = [{ h: 110, d: 0.5 }, { h: 38, d: 0.3 }, { h: 12, d: 0.18 }]; // bounce height (px) and duration (fraction of flight)
-const FLIGHT = 1.3;
 const sign = () => (Math.random() < 0.5 ? -1 : 1);
 const rad = THREE.MathUtils.degToRad;
 
@@ -25,18 +24,31 @@ const REST: Record<number, THREE.Quaternion> = {
   5: new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)),
 };
 
-function pipTexture(value: number) {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#f2f2f2'; g.fillRect(0, 0, 128, 128);
+/** Colour map (ivory face + glossy dimpled pips) and a bump map that makes the pips look pressed in. */
+function pipTextures(value: number) {
+  const S = 256, K = S / 128;
+  const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
+  const col = mk(), bump = mk();
+  const g = col.getContext('2d')!, b = bump.getContext('2d')!;
+  const face = g.createLinearGradient(0, 0, S, S); // soft light-to-shade across the face
+  face.addColorStop(0, '#f1f0eb'); face.addColorStop(1, '#d9d7d1'); // satin off-white like the reference
+  g.fillStyle = face; g.fillRect(0, 0, S, S);
+  b.fillStyle = '#fff'; b.fillRect(0, 0, S, S);
   for (const i of PIPS[value]) {
-    const x = 28 + (i % 3) * 36, y = 28 + Math.floor(i / 3) * 36;
-    const r = g.createRadialGradient(x - 3, y - 3, 1, x, y, 13);
-    r.addColorStop(0, '#555'); r.addColorStop(0.6, '#000'); r.addColorStop(1, '#000');
-    g.fillStyle = r; g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.fill();
+    const x = (28 + (i % 3) * 36) * K, y = (28 + Math.floor(i / 3) * 36) * K, R = 16 * K;
+    const rim = g.createRadialGradient(x, y, R * 0.9, x, y, R * 1.25); // soft shadow ring round the hole
+    rim.addColorStop(0, 'rgba(0,0,0,0.35)'); rim.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rim; g.beginPath(); g.arc(x, y, R * 1.25, 0, Math.PI * 2); g.fill();
+    const r = g.createRadialGradient(x - R * 0.3, y - R * 0.35, R * 0.05, x, y, R);
+    r.addColorStop(0, '#2a2a2e'); r.addColorStop(0.4, '#0c0c0e'); r.addColorStop(1, '#000'); // flat matte black, no hot spot
+    g.fillStyle = r; g.beginPath(); g.arc(x, y, R, 0, Math.PI * 2); g.fill();
+    const d = b.createRadialGradient(x, y, 0, x, y, R * 1.15); // bowl: deep centre, rising rim
+    d.addColorStop(0, '#000'); d.addColorStop(0.7, '#555'); d.addColorStop(1, '#fff');
+    b.fillStyle = d; b.beginPath(); b.arc(x, y, R * 1.15, 0, Math.PI * 2); b.fill();
   }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
+  const colour = new THREE.CanvasTexture(col); colour.colorSpace = THREE.SRGBColorSpace; colour.anisotropy = 8;
+  const bumpMap = new THREE.CanvasTexture(bump); bumpMap.anisotropy = 8;
+  return { colour, bumpMap };
 }
 
 function shadowTexture() {
@@ -60,7 +72,7 @@ export default function Dice3D({ mouth, throws, onImpact, onPuff }: Props) {
     let W = el.clientWidth, H = el.clientHeight;
     const SIZE = W < 480 ? SMALL_SIZE : FULL_SIZE;
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.max(3, window.devicePixelRatio));
     renderer.setSize(W, H);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     el.appendChild(renderer.domElement);
@@ -72,8 +84,11 @@ export default function Dice3D({ mouth, throws, onImpact, onPuff }: Props) {
     const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-150, 250, 300); scene.add(sun);
     const camera = new THREE.OrthographicCamera(0, W, H, 0, -600, 600); // pixel units, y up
 
-    const geo = new RoundedBoxGeometry(SIZE, SIZE, SIZE, 5, SIZE * 0.15);
-    const mats = FACE_VALUES.map((v) => new THREE.MeshPhysicalMaterial({ map: pipTexture(v), roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 }));
+    const geo = new RoundedBoxGeometry(SIZE, SIZE, SIZE, 7, SIZE * 0.24); // soft, thick-rounded edges like the reference
+    const mats = FACE_VALUES.map((v) => {
+      const { colour, bumpMap } = pipTextures(v);
+      return new THREE.MeshPhysicalMaterial({ map: colour, bumpMap, bumpScale: 4, roughness: 0.6, clearcoat: 0.1, clearcoatRoughness: 0.5 });
+    });
     const shadowMap = shadowTexture();
     const shadowGeo = new THREE.PlaneGeometry(SIZE * 1.1, SIZE * 0.4);
 
@@ -119,7 +134,7 @@ export default function Dice3D({ mouth, throws, onImpact, onPuff }: Props) {
               const m = cb.current.mouth.current?.getBoundingClientRect(), h = el.getBoundingClientRect();
               it.sx = m ? m.left - h.left : W * 0.62; it.sy = m ? m.top - h.top : H * 0.56;
             }
-            const u = Math.min(t / FLIGHT, 1);
+            const u = Math.min(t / it.d.flight, 1);
             const e = 1 - Math.pow(1 - u, 2.2);
             const x = it.sx + (it.tx - it.sx) * e, y = it.sy + (it.ty - it.sy) * e;
             let z = 0, start = 0;
@@ -153,7 +168,7 @@ export default function Dice3D({ mouth, throws, onImpact, onPuff }: Props) {
 
     return () => {
       ro.disconnect(); cancelAnimationFrame(raf);
-      geo.dispose(); shadowGeo.dispose(); shadowMap.dispose(); mats.forEach((m) => { m.map?.dispose(); m.dispose(); });
+      geo.dispose(); shadowGeo.dispose(); shadowMap.dispose(); mats.forEach((m) => { m.map?.dispose(); m.bumpMap?.dispose(); m.dispose(); });
       pmrem.dispose(); renderer.dispose(); renderer.domElement.remove(); api.current = null;
     };
   }, []);

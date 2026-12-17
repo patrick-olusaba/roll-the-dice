@@ -1,0 +1,6 @@
+/* global reset and page background */
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; }
+body { background: radial-gradient(1200px 600px at 20% -10%, #4a1a94, transparent 60%), radial-gradient(900px 500px at 100% 0%, #5a3306, transparent 55%), var(--bg); color: var(--text); font-family: 'Poppins', system-ui, sans-serif; font-weight: 500; user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+button:disabled { cursor: default; opacity: 0.45; }

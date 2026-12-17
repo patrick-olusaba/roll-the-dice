@@ -1,7 +1,8 @@
 import { CSSProperties, useMemo, useRef, useState } from 'react';
+import type { DieThrow } from '../Utils/type';
+import logo from '../assets/lucky-cup-logo.png';
 import Dice3D from './Dice3D';
 
-export interface DieThrow { value: number; x: number; y: number; rot: number; delay: number }
 interface Props { throws: DieThrow[] | null; rollKey: number; rolling: boolean; winText: string | null; winLevel: number; result: [number, number] | null; hint: { side: 'over' | 'under'; target: number }; onImpact: (k: number) => void }
 
 function Mug() {
@@ -37,7 +38,7 @@ function Mug() {
 }
 
 function Emblem() {
-  return <div className="emblem"><img src="/lucky-cup-logo.png" alt="" draggable={false} /></div>;
+  return <div className="emblem"><img src={logo} alt="" draggable={false} /></div>;
 }
 
 const BIT_COLORS = ['#ffc21a', '#ffe08a', '#ffffff', '#b98cff', '#ff8a3d'];
